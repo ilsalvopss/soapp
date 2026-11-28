@@ -7,7 +7,6 @@
 
 #include <cassert>
 #include <functional>
-#include <optional>
 #include <ostream>
 #include <ranges>
 #include <span>
@@ -98,10 +97,10 @@ void write_field(const TypeRef type, const std::string_view name, const std::str
     writer.line(type_name + ' ' + std::string{ name } + "{};");
 }
 
-void write_sequence(const xsd::ComplexParsedType::Sequence& sequence, const Names& names,
+void write_sequence(const std::span<const xsd::ComplexParsedType::Element> elements, const Names& names,
                     const TypeRef owner, CodeWriter& writer) {
-    for (std::size_t i = 0; i < sequence.elements.size(); ++i) {
-        const auto& element = sequence.elements[i];
+    for (std::size_t i = 0; i < elements.size(); ++i) {
+        const auto& element = elements[i];
 
         if (element.occurs.max == 0)
             continue;
@@ -133,49 +132,19 @@ void write_complex_placeholder(const Names& names, const TypeRef id, const std::
     writer.line("struct " + std::string{ names.type(id) } + " : ::soapp::builtin_types::Unimplemented {};");
 }
 
-void write_complex_struct(const std::optional<TypeRef> base,
-                          const std::optional<xsd::ComplexParsedType::Sequence>& sequence,
-                          const std::span<const xsd::ComplexParsedType::Attribute> attributes,
+void write_complex_struct(const xsd::ComplexParsedType::ContentView& content,
                           const Names& names, const TypeRef id, CodeWriter& writer) {
     auto declaration = "struct " + std::string{ names.type(id) };
-    if (base)
-        declaration += " : ::" + names.qualified_type(*base);
+    if (content.base)
+        declaration += " : ::" + names.qualified_type(*content.base);
 
     writer.line(declaration + " {");
     {
         auto indentation = writer.indented();
-
-        if (sequence)
-            write_sequence(*sequence, names, id, writer);
-
-        write_attributes(attributes, names, id, writer);
+        write_sequence(content.elements, names, id, writer);
+        write_attributes(content.attributes, names, id, writer);
     }
     writer.line("};");
-}
-
-void write_complex_content(const xsd::ComplexParsedType::DirectContent& content, const Names& names,
-                           const TypeRef id, CodeWriter& writer) {
-    write_complex_struct(std::nullopt, content.sequence, content.attributes, names, id, writer);
-}
-
-void write_complex_content(const xsd::ComplexParsedType::SimpleContent& content,
-                           const Names& names, const TypeRef id, CodeWriter& writer) {
-    if (content.derivation != xsd::ComplexParsedType::Derivation::extension) {
-        write_complex_placeholder(names, id, "unsupported yet", writer);
-        return;
-    }
-
-    write_complex_struct(content.base, std::nullopt, content.attributes, names, id, writer);
-}
-
-void write_complex_content(const xsd::ComplexParsedType::ComplexContent& content,
-                           const Names& names, const TypeRef id, CodeWriter& writer) {
-    if (content.derivation != xsd::ComplexParsedType::Derivation::extension) {
-        write_complex_placeholder(names, id, "unsupported yet", writer);
-        return;
-    }
-
-    write_complex_struct(content.base, content.sequence, content.attributes, names, id, writer);
 }
 
 void write_complex_type(const wsdl::TypeTable& types, const Names& names, const TypeRef id, CodeWriter& writer,
@@ -186,9 +155,13 @@ void write_complex_type(const wsdl::TypeTable& types, const Names& names, const 
     }
 
     const auto& complex = std::get<xsd::ComplexParsedType>(types.get(id).definition());
-    std::visit([&](const auto& content) {
-        write_complex_content(content, names, id, writer);
-    }, complex.definition());
+    const auto content = complex.content();
+    if (content.base && content.derivation != xsd::ComplexParsedType::Derivation::extension) {
+        write_complex_placeholder(names, id, "unsupported yet", writer);
+        return;
+    }
+
+    write_complex_struct(content, names, id, writer);
 }
 
 // Group adjacent declarations without changing their dependency order.

@@ -10,6 +10,7 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -159,6 +160,14 @@ public:
 
     using Definition = std::variant<DirectContent, SimpleContent, ComplexContent>;
 
+    // Borrowed structural view: the type's definition must outlive its spans.
+    struct ContentView {
+        std::optional<TypeRef> base;
+        Derivation derivation = Derivation::none;
+        std::span<const Element> elements;
+        std::span<const Attribute> attributes;
+    };
+
 private:
     Definition definition_;
 
@@ -168,6 +177,8 @@ public:
     static ComplexParsedType from_node(const node_view& complex_type, SchemaContext& context);
 
     [[nodiscard]] const Definition& definition() const noexcept;
+
+    [[nodiscard]] ContentView content() const;
 
     // given a type table, return the set of types on which this type depends
     [[nodiscard]] std::vector<TypeRef> dependencies(const wsdl::TypeTable& type_table) const;

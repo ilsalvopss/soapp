@@ -85,32 +85,22 @@ std::vector<TypeRef> SimpleParsedType::dependencies(const wsdl::TypeTable& type_
 
 std::vector<TypeRef> ComplexParsedType::dependencies(const wsdl::TypeTable& type_table) const {
     std::vector<TypeRef> dependencies;
-    const Sequence* sequence = nullptr;
-    std::span<const Attribute> attributes;
+    const auto content = ComplexParsedType::content();
 
-    if (const auto* content = std::get_if<DirectContent>(&definition())) {
-        sequence = content->sequence ? &*content->sequence : nullptr;
-        attributes = content->attributes;
-    } else if (const auto* content = std::get_if<SimpleContent>(&definition())) {
-        dependencies.push_back(content->base);
-        if (content->derivation == Derivation::extension)
-            attributes = content->attributes;
-    } else if (const auto* content = std::get_if<ComplexContent>(&definition())) {
-        dependencies.push_back(content->base);
+    if (content.base) // This type derives from a base type, so that base type is a dependency.
+        dependencies.push_back(*content.base);
 
-        if (content->derivation == Derivation::extension) {
-            sequence = content->sequence ? &*content->sequence : nullptr;
-            attributes = content->attributes;
-        }
-    }
-
-    if (sequence)
-        for (const auto& element : sequence->elements)
+    if (!content.base || content.derivation == Derivation::extension) {
+        for (const auto& element : content.elements) {
             if (element.occurs.max != 0)
                 dependencies.push_back(element.type);
-    for (const auto& attribute : attributes)
-        if (!attribute.prohibited)
-            dependencies.push_back(attribute.type);
+        }
+
+        for (const auto& attribute : content.attributes) {
+            if (!attribute.prohibited)
+                dependencies.push_back(attribute.type);
+        }
+    }
 
     std::erase_if(dependencies, [&](const TypeRef dependency) {
         const auto& required = type_table.get(dependency).definition();
@@ -138,6 +128,34 @@ ComplexParsedType::ComplexParsedType(Definition definition) : definition_{std::m
 
 const ComplexParsedType::Definition& ComplexParsedType::definition() const noexcept {
     return definition_;
+}
+
+ComplexParsedType::ContentView ComplexParsedType::content() const {
+    if (const auto* content = std::get_if<DirectContent>(&definition_)) {
+        std::span<const Element> elements;
+
+        if (content->sequence) // we support only sequences for now :)
+            elements = std::span{ content->sequence->elements };
+
+        return { .elements = elements, .attributes = content->attributes };
+    }
+
+    if (const auto* content = std::get_if<SimpleContent>(&definition_)) {
+        return { .base = content->base, .derivation = content->derivation, .attributes = content->attributes };
+    }
+
+    const auto& content = std::get<ComplexContent>(definition_);
+
+    std::span<const Element> elements;
+
+    if (content.sequence) // we support only sequences for now :)
+        elements = std::span{ content.sequence->elements };
+
+    return { .base = content.base,
+                .derivation = content.derivation,
+                .elements = elements,
+                .attributes = content.attributes
+    };
 }
 
 XSDSchema::XSDSchema(xml::document&& doc) : XSDSchema(doc.root().value(), doc.base()) {

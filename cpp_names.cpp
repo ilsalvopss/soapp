@@ -11,7 +11,6 @@
 #include <array>
 #include <concepts>
 #include <functional>
-#include <optional>
 #include <ranges>
 #include <stdexcept>
 #include <unordered_map>
@@ -303,52 +302,30 @@ void Names::assign_member_names(const wsdl::TypeTable& types) {
             return;
         }
 
-        std::optional<TypeRef> base;
-        const xsd::ComplexParsedType::Sequence* sequence = nullptr;
-        std::span<const xsd::ComplexParsedType::Attribute> attributes;
-        bool supported = false;
+        const auto content = complex->content();
 
-        if (const auto* content = std::get_if<xsd::ComplexParsedType::DirectContent>(&complex->definition())) {
-            sequence = content->sequence ? &*content->sequence : nullptr;
-            attributes = content->attributes;
-            supported = true;
-        } else if (const auto* content = std::get_if<xsd::ComplexParsedType::SimpleContent>(&complex->definition())) {
-            base = content->base;
-            if (content->derivation == xsd::ComplexParsedType::Derivation::extension) {
-                attributes = content->attributes;
-                supported = true;
-            }
-        } else if (const auto* content = std::get_if<xsd::ComplexParsedType::ComplexContent>(&complex->definition())) {
-            base = content->base;
-            if (content->derivation == xsd::ComplexParsedType::Derivation::extension) {
-                sequence = content->sequence ? &*content->sequence : nullptr;
-                attributes = content->attributes;
-                supported = true;
-            }
-        }
+        if (content.base)
+            assign(*content.base);
 
-        if (base)
-            assign(*base);
-
-        if (!supported) {
+        if (content.base && content.derivation != xsd::ComplexParsedType::Derivation::extension) {
             state = State::visited;
             return; // Placeholders have no emitted members, but their base chain must still be acyclic.
         }
 
         auto& assigned_in_scope = inherited_names[id];
-        if (base)
-            assigned_in_scope = inherited_names[*base];
+        if (content.base)
+            assigned_in_scope = inherited_names[*content.base];
 
         auto& named = types_[id];
         auto used = assigned_in_scope;
         used.emplace(named.local); // Reserve this class's constructor name in its own scope.
 
-        const auto element_count = sequence ? sequence->elements.size() : 0;
+        const auto element_count = content.elements.size();
         named.elements.resize(element_count);
-        named.attributes.resize(attributes.size());
+        named.attributes.resize(content.attributes.size());
 
         for (std::size_t i = 0; i < element_count; ++i) {
-            const auto& element = sequence->elements[i];
+            const auto& element = content.elements[i];
             if (element.occurs.max == 0)
                 continue;
 
@@ -357,11 +334,12 @@ void Names::assign_member_names(const wsdl::TypeTable& types) {
             assigned_in_scope.emplace(name);
         }
 
-        for (std::size_t i = 0; i < attributes.size(); ++i) {
-            if (attributes[i].prohibited)
+        for (std::size_t i = 0; i < content.attributes.size(); ++i) {
+            if (content.attributes[i].prohibited)
                 continue;
+
             auto& name = named.attributes[i];
-            name = claim(identifier(attributes[i].name.local_name()), used);
+            name = claim(identifier(content.attributes[i].name.local_name()), used);
             assigned_in_scope.emplace(name);
         }
 
