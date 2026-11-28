@@ -16,6 +16,24 @@
 #include <utility>
 
 namespace soapp::xsd {
+namespace {
+
+// https://www.w3.org/TR/xmlschema-1/#Attribute_Declaration_details
+// https://www.w3.org/TR/xmlschema-1/#Element_Declaration_details
+bool parse_form_attr(const xml::node_view& node, const xml::zstring_view attribute, const bool default_qualified) {
+    if (const auto form = node.attribute(attribute)) {
+        if (form->view() == "qualified")
+            return true;
+        if (form->view() == "unqualified")
+            return false;
+
+        throw error{ "Invalid @form value" };
+    }
+
+    return default_qualified;
+}
+
+} // namespace
 
 SimpleParsedType::SimpleParsedType(Definition definition) : definition_{std::move(definition)} {}
 
@@ -388,20 +406,24 @@ ComplexParsedType::Element ComplexParsedType::parse_element(const xml::node_view
 
     if (ref) {
         if (element.attribute("type") ||
+            element.attribute("form") ||
             element.child("simpleType", ns_uri) ||
             element.child("complexType", ns_uri))
-            throw error{ "xs:element/@ref cannot have @type or an inline type" };
+            throw error{ "xs:element/@ref cannot have @type, @form, or an inline type" };
 
         const auto referenced_name = element.resolve_qname(ref->view());
+
         return Element {
-            .name = std::string{ referenced_name.local_name() },
+            .name = referenced_name,
             .type = context.elements.resolve(referenced_name),
             .occurs = parse_occurs(element)
         };
     }
 
+    const auto ns = parse_form_attr(element, "form", context.elements_qualified)
+                              ? context.target_namespace : std::string_view{};
     return Element {
-        .name = std::string{ name->view() },
+        .name = xml::qname{ name->view(), ns },
         .type = parse_declaration_type(element, true, context),
         .occurs = parse_occurs(element)
     };
@@ -410,25 +432,44 @@ ComplexParsedType::Element ComplexParsedType::parse_element(const xml::node_view
 ComplexParsedType::Attribute ComplexParsedType::parse_attribute(const xml::node_view& attribute,
                                                                 SchemaContext& context) {
     const auto name = attribute.attribute("name");
+    const auto ref = attribute.attribute("ref");
     const auto use = attribute.attribute("use");
 
     if (use && use->view() != "optional" && use->view() != "required" && use->view() != "prohibited")
         throw error{ fmt::format("Invalid xs:attribute @use value '{}'", use->view()) };
 
-    if (!name) {
-        // TODO: handle anonymous attributes properly; for now, we just return a placeholder type
-        std::cerr << "Warning: anonymous xs:attribute found; doing a fake parse" << std::endl;
+    if (name.has_value() == ref.has_value())
+        throw error{ "xs:attribute must contain exactly one of @name or @ref" };
 
-        return Attribute {
-            .name = std::string{ "__anonymous_attribute" },
-            .type = parse_declaration_type(attribute, false, context),
+    if (ref) {
+        if (attribute.attribute("type") ||
+            attribute.attribute("form") ||
+            attribute.child("simpleType", ns_uri) ||
+            attribute.child("complexType", ns_uri))
+            throw error{ "xs:attribute/@ref cannot have @type, @form, or an inline type" };
+
+        const auto referenced_name = attribute.resolve_qname(ref->view());
+        const auto found = context.attributes.find(referenced_name);
+
+        if (found == context.attributes.end()) {
+            throw error{
+                    fmt::format("Unknown XSD attribute: {}:{}", referenced_name.ns_uri(), referenced_name.local_name())
+                };
+        }
+
+        return Attribute{
+            .name = referenced_name,
+            .type = found->second,
             .required = use && use->view() == "required",
             .prohibited = use && use->view() == "prohibited"
         };
     }
 
+    const auto ns = parse_form_attr(attribute, "form", context.attributes_qualified)
+                              ? context.target_namespace : std::string_view{};
+
     return Attribute {
-        .name = std::string{ name->view() },
+        .name = xml::qname{ name->view(), ns },
         .type = parse_declaration_type(attribute, false, context),
         .required = use && use->view() == "required",
         .prohibited = use && use->view() == "prohibited"
@@ -586,8 +627,26 @@ void XSDSchema::bind_elements(SchemaContext& context) const {
         if (!id)
             throw error{ "Global xs:element was not declared" };
 
-
         context.elements.define(*id, ComplexParsedType::declaration_type(element, true, context.types));
+    }
+
+    for (const auto attribute : schema_.children("attribute", ns_uri)) {
+        const auto name = attribute.attribute("name");
+
+        if (!name)
+            throw error{ "Missing required xs:attribute/@name on global attribute" };
+
+        if (attribute.attribute("ref"))
+            throw error{ "Unexpected @ref on global xs:attribute" };
+
+        const auto attribute_name = declared_name(name->view());
+        const auto type = ComplexParsedType::declaration_type(attribute, false, context.types);
+
+        if (!context.attributes.emplace(attribute_name, type).second) {
+            throw error{
+                fmt::format("Duplicate XSD attribute: {}:{}", attribute_name.ns_uri(), attribute_name.local_name())
+            };
+        }
     }
 }
 
@@ -597,6 +656,16 @@ void XSDSchema::define_types(SchemaContext& context) const {
 
     for (const auto& imported_schema : imported_schemas)
         imported_schema.define_types(context);
+
+    SchemaContext local_context {
+        .types = context.types,
+        .elements = context.elements,
+        .attributes = context.attributes,
+        .visited_documents = {},
+        .target_namespace = target_namespace_,
+        .elements_qualified = parse_form_attr(schema_, "elementFormDefault", false),
+        .attributes_qualified = parse_form_attr(schema_, "attributeFormDefault", false)
+    };
 
     for (const auto simple_type : schema_.children("simpleType", ns_uri)) {
         const auto name = simple_type.attribute("name");
@@ -619,7 +688,7 @@ void XSDSchema::define_types(SchemaContext& context) const {
         else
             id = context.types.add_anonymous();
 
-        context.types.define(id, ComplexParsedType::from_node(complex_type, context));
+        context.types.define(id, ComplexParsedType::from_node(complex_type, local_context));
     }
 
     for (const auto element : schema_.children("element", ns_uri)) {
@@ -628,7 +697,15 @@ void XSDSchema::define_types(SchemaContext& context) const {
             throw error{ "Missing required xs:element/@name on global element" };
 
         const auto id = context.elements.resolve(declared_name(name->view()));
-        ComplexParsedType::define_inline_type(element, id, context);
+        ComplexParsedType::define_inline_type(element, id, local_context);
+    }
+
+    for (const auto attribute : schema_.children("attribute", ns_uri)) {
+        const auto name = attribute.attribute("name");
+        if (!name)
+            throw error{ "Missing required xs:attribute/@name on global attribute" };
+        const auto id = context.attributes.at(declared_name(name->view()));
+        ComplexParsedType::define_inline_type(attribute, id, local_context);
     }
 }
 

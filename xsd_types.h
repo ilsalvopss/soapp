@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <variant>
 #include <vector>
@@ -35,11 +36,16 @@ public:
 
 class XSDSchema;
 class ElementTable;
+using AttributeTable = std::unordered_map<xml::qname, TypeRef, xml::qname::hash>;
 
 struct SchemaContext {
     wsdl::TypeTable& types;
     ElementTable& elements;
+    AttributeTable& attributes;
     std::unordered_set<std::string> visited_documents;
+    std::string_view target_namespace;
+    bool elements_qualified = false;
+    bool attributes_qualified = false;
 };
 
 // Parsed simple-type definition, with dependencies represented by TypeRef(s)
@@ -99,14 +105,14 @@ public:
     };
 
     struct Element {
-        std::string name; // XML local name of the declared or referenced element.
-        TypeRef type;
+        xml::qname name;
+        TypeRef type{};
         Occurs occurs;
     };
 
     struct Attribute {
-        std::string name;
-        TypeRef type;
+        xml::qname name;
+        TypeRef type{};
         bool required = false;
         bool prohibited = false;
     };
@@ -197,7 +203,7 @@ public:
     // Declare named types and (named) global elements
     void declare_types(SchemaContext& context) const;
 
-    // Resolve the types for each declared global element, or reserve an ID for an inline type.
+    // Bind global elements and attributes to named types, or reserve IDs for inline types.
     void bind_elements(SchemaContext& context) const;
 
     void define_types(SchemaContext& context) const;

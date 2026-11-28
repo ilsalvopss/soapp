@@ -223,13 +223,13 @@ void WSDL11::parse_port_types(CompilationContext& context) const {
 
 void WSDL11::parse_types(CompilationContext& context) const {
     // declaration phase!
-    xsd::SchemaContext declaration_context{ context.types, context.elements };
+    xsd::SchemaContext declaration_context{ context.types, context.elements, context.attributes };
     declare_schemas(declaration_context);
 
-    xsd::SchemaContext binding_context{ context.types, context.elements };
+    xsd::SchemaContext binding_context{ context.types, context.elements, context.attributes };
     bind_schema_elements(binding_context);
 
-    xsd::SchemaContext definition_context{ context.types, context.elements };
+    xsd::SchemaContext definition_context{ context.types, context.elements, context.attributes };
     define_schemas(definition_context);
 }
 
