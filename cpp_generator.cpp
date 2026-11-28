@@ -289,7 +289,7 @@ void write_operation(const wsdl::PortType::Operation& operation, const xml::qnam
     writer.line(result + ' ' + std::string{ names.operation(owner, index) } + '(' + parameter + ") {");
     {
         auto indentation = writer.indented();
-        writer.line("return invoke<" + result + ">(" + (has_request ? "request" : "") + ");");
+        writer.line("return this->template invoke<" + result + ">(" + (has_request ? "request" : "") + ");");
     }
     writer.line("}");
 }
@@ -299,11 +299,12 @@ void write_port_type(const wsdl::PortType& port_type, const wsdl::MessageTable& 
     const auto& name = port_type.get_name();
     const auto& operations = port_type.get_operations();
 
-    writer.line("class " + std::string{ names.port_type(name) } + " : public ::soapp::soap::endpoint {");
+    writer.line("template<typename Transport>");
+    writer.line("class " + std::string{ names.port_type(name) } + " : public ::soapp::soap::endpoint<Transport> {");
     writer.line("public:");
     {
         auto indentation = writer.indented();
-        writer.line("using ::soapp::soap::endpoint::endpoint;");
+        writer.line("using ::soapp::soap::endpoint<Transport>::endpoint;");
         writer.line();
         for (std::size_t i = 0; i < operations.size(); ++i)
             write_operation(operations[i], name, i, messages, names, writer);
