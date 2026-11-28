@@ -35,6 +35,20 @@ bool parse_form_attr(const xml::node_view& node, const xml::zstring_view attribu
 
 } // namespace
 
+xml::qname node_view::local_element_name(const std::string_view name) const {
+    const auto ns = parse_form_attr(*this, "form", schema().elements_qualified())
+                        ? schema().target_namespace() : std::string_view{};
+
+    return xml::qname{ name, ns };
+}
+
+xml::qname node_view::local_attribute_name(const std::string_view name) const {
+    const auto ns = parse_form_attr(*this, "form", schema().attributes_qualified())
+                        ? schema().target_namespace() : std::string_view{};
+
+    return xml::qname{ name, ns };
+}
+
 SimpleParsedType::SimpleParsedType(Definition definition) : definition_{std::move(definition)} {}
 
 const SimpleParsedType::Definition& SimpleParsedType::definition() const noexcept {
@@ -134,6 +148,9 @@ XSDSchema::XSDSchema(const xml::node_view schema, xml::uri&& base) :
     schema_{schema}, target_namespace_{find_target_namespace(schema)}, base_{base} {
     if (!schema_.is("schema", ns_uri))
         throw error{"Expected xs:schema"};
+
+    elements_qualified_ = parse_form_attr(schema_, "elementFormDefault", false);
+    attributes_qualified_ = parse_form_attr(schema_, "attributeFormDefault", false);
 
     // As far as I understood, <import> and <include> both allow to "include" other schemas, but:
     // - include is for schemas in the same namespace (targetNamespace), so definitions are merged into this schema
@@ -306,7 +323,7 @@ SimpleParsedType SimpleParsedType::parse_union(const xml::node_view& union_, wsd
     return SimpleParsedType{ Union{ std::move(member_types) } };
 }
 
-ComplexParsedType ComplexParsedType::from_node(const xml::node_view& complex_type, SchemaContext& context) {
+ComplexParsedType ComplexParsedType::from_node(const node_view& complex_type, SchemaContext& context) {
     const auto simple_content = complex_type.child("simpleContent", ns_uri);
     const auto complex_content = complex_type.child("complexContent", ns_uri);
 
@@ -314,10 +331,10 @@ ComplexParsedType ComplexParsedType::from_node(const xml::node_view& complex_typ
         throw error{ "xs:complexType contains both xs:simpleContent and xs:complexContent" };
 
     if (simple_content)
-        return parse_simple_content(*simple_content, context);
+        return parse_simple_content({ *simple_content, complex_type.schema() }, context);
 
     if (complex_content)
-        return parse_complex_content(*complex_content, context);
+        return parse_complex_content({ *complex_content, complex_type.schema() }, context);
 
     return parse_direct_content(complex_type, context);
 }
@@ -382,14 +399,14 @@ TypeRef ComplexParsedType::declaration_type(const xml::node_view& declaration,
     return type_table.resolve(xml::qname{ default_type, ns_uri });
 }
 
-void ComplexParsedType::define_inline_type(const xml::node_view& declaration, const TypeRef id, SchemaContext& context) {
+void ComplexParsedType::define_inline_type(const node_view& declaration, const TypeRef id, SchemaContext& context) {
     if (const auto simple_type = declaration.child("simpleType", ns_uri))
         context.types.define(id, SimpleParsedType::from_node(*simple_type, context.types));
     else if (const auto complex_type = declaration.child("complexType", ns_uri))
-        context.types.define(id, from_node(*complex_type, context));
+        context.types.define(id, from_node({ *complex_type, declaration.schema() }, context));
 }
 
-TypeRef ComplexParsedType::parse_declaration_type(const xml::node_view& declaration,
+TypeRef ComplexParsedType::parse_declaration_type(const node_view& declaration,
                                                   const bool allow_complex,
                                                   SchemaContext& context) {
     const auto id = declaration_type(declaration, allow_complex, context.types);
@@ -397,7 +414,7 @@ TypeRef ComplexParsedType::parse_declaration_type(const xml::node_view& declarat
     return id;
 }
 
-ComplexParsedType::Element ComplexParsedType::parse_element(const xml::node_view& element, SchemaContext& context) {
+ComplexParsedType::Element ComplexParsedType::parse_element(const node_view& element, SchemaContext& context) {
     const auto name = element.attribute("name");
     const auto ref = element.attribute("ref");
 
@@ -420,16 +437,14 @@ ComplexParsedType::Element ComplexParsedType::parse_element(const xml::node_view
         };
     }
 
-    const auto ns = parse_form_attr(element, "form", context.elements_qualified)
-                              ? context.target_namespace : std::string_view{};
     return Element {
-        .name = xml::qname{ name->view(), ns },
+        .name = element.local_element_name(name->view()),
         .type = parse_declaration_type(element, true, context),
         .occurs = parse_occurs(element)
     };
 }
 
-ComplexParsedType::Attribute ComplexParsedType::parse_attribute(const xml::node_view& attribute,
+ComplexParsedType::Attribute ComplexParsedType::parse_attribute(const node_view& attribute,
                                                                 SchemaContext& context) {
     const auto name = attribute.attribute("name");
     const auto ref = attribute.attribute("ref");
@@ -465,36 +480,33 @@ ComplexParsedType::Attribute ComplexParsedType::parse_attribute(const xml::node_
         };
     }
 
-    const auto ns = parse_form_attr(attribute, "form", context.attributes_qualified)
-                              ? context.target_namespace : std::string_view{};
-
     return Attribute {
-        .name = xml::qname{ name->view(), ns },
+        .name = attribute.local_attribute_name(name->view()),
         .type = parse_declaration_type(attribute, false, context),
         .required = use && use->view() == "required",
         .prohibited = use && use->view() == "prohibited"
     };
 }
 
-std::vector<ComplexParsedType::Attribute> ComplexParsedType::parse_attributes(const xml::node_view& container,
+std::vector<ComplexParsedType::Attribute> ComplexParsedType::parse_attributes(const node_view& container,
                                                                               SchemaContext& context) {
     std::vector<Attribute> attributes;
     for (const auto attribute : container.children("attribute", ns_uri))
-        attributes.push_back(parse_attribute(attribute, context));
+        attributes.push_back(parse_attribute({ attribute, container.schema() }, context));
 
     return attributes;
 }
 
-ComplexParsedType::Sequence ComplexParsedType::parse_sequence(const xml::node_view& sequence, SchemaContext& context) {
+ComplexParsedType::Sequence ComplexParsedType::parse_sequence(const node_view& sequence, SchemaContext& context) {
     Sequence result;
 
     for (const auto element : sequence.children("element", ns_uri))
-        result.elements.push_back(parse_element(element, context));
+        result.elements.push_back(parse_element({ element, sequence.schema() }, context));
 
     return result;
 }
 
-ComplexParsedType ComplexParsedType::parse_direct_content(const xml::node_view& complex_type, SchemaContext& context) {
+ComplexParsedType ComplexParsedType::parse_direct_content(const node_view& complex_type, SchemaContext& context) {
     if (complex_type.child("choice", ns_uri) || complex_type.child("all", ns_uri)) {
         std::cerr << "Warning: xs:choice and xs:all are not supported yet; doing a fake parse" << std::endl;
 
@@ -511,7 +523,7 @@ ComplexParsedType ComplexParsedType::parse_direct_content(const xml::node_view& 
 
     std::optional<Sequence> sequence;
     if (!sequences.empty())
-        sequence = parse_sequence(sequences.front(), context);
+        sequence = parse_sequence({ sequences.front(), complex_type.schema() }, context);
 
     return ComplexParsedType{ DirectContent {
         .sequence = std::move(sequence),
@@ -519,7 +531,7 @@ ComplexParsedType ComplexParsedType::parse_direct_content(const xml::node_view& 
     }};
 }
 
-ComplexParsedType ComplexParsedType::parse_simple_content(const xml::node_view& simple_content, SchemaContext& context) {
+ComplexParsedType ComplexParsedType::parse_simple_content(const node_view& simple_content, SchemaContext& context) {
     const auto extension = simple_content.child("extension", ns_uri);
     const auto restriction = simple_content.child("restriction", ns_uri);
 
@@ -537,11 +549,11 @@ ComplexParsedType ComplexParsedType::parse_simple_content(const xml::node_view& 
     return ComplexParsedType{ SimpleContent {
         .base = context.types.resolve(derivation->resolve_qname(base->view())),
         .derivation = extension ? Derivation::extension : Derivation::restriction,
-        .attributes = parse_attributes(*derivation, context)
+        .attributes = parse_attributes({ *derivation, simple_content.schema() }, context)
     }};
 }
 
-ComplexParsedType ComplexParsedType::parse_complex_content(const xml::node_view& complex_content, SchemaContext& context) {
+ComplexParsedType ComplexParsedType::parse_complex_content(const node_view& complex_content, SchemaContext& context) {
     const auto extension = complex_content.child("extension", ns_uri);
     const auto restriction = complex_content.child("restriction", ns_uri);
 
@@ -566,13 +578,13 @@ ComplexParsedType ComplexParsedType::parse_complex_content(const xml::node_view&
 
     std::optional<Sequence> sequence;
     if (!sequences.empty())
-        sequence = parse_sequence(sequences.front(), context);
+        sequence = parse_sequence({ sequences.front(), complex_content.schema() }, context);
 
     return ComplexParsedType{ ComplexContent {
         .base = context.types.resolve(derivation->resolve_qname(base->view())),
         .derivation = extension ? Derivation::extension : Derivation::restriction,
         .sequence = std::move(sequence),
-        .attributes = parse_attributes(*derivation, context)
+        .attributes = parse_attributes({ *derivation, complex_content.schema() }, context)
     } };
 }
 
@@ -657,16 +669,6 @@ void XSDSchema::define_types(SchemaContext& context) const {
     for (const auto& imported_schema : imported_schemas)
         imported_schema.define_types(context);
 
-    SchemaContext local_context {
-        .types = context.types,
-        .elements = context.elements,
-        .attributes = context.attributes,
-        .visited_documents = {},
-        .target_namespace = target_namespace_,
-        .elements_qualified = parse_form_attr(schema_, "elementFormDefault", false),
-        .attributes_qualified = parse_form_attr(schema_, "attributeFormDefault", false)
-    };
-
     for (const auto simple_type : schema_.children("simpleType", ns_uri)) {
         const auto name = simple_type.attribute("name");
         TypeRef id;
@@ -688,7 +690,7 @@ void XSDSchema::define_types(SchemaContext& context) const {
         else
             id = context.types.add_anonymous();
 
-        context.types.define(id, ComplexParsedType::from_node(complex_type, local_context));
+        context.types.define(id, ComplexParsedType::from_node({ complex_type, *this }, context));
     }
 
     for (const auto element : schema_.children("element", ns_uri)) {
@@ -697,15 +699,16 @@ void XSDSchema::define_types(SchemaContext& context) const {
             throw error{ "Missing required xs:element/@name on global element" };
 
         const auto id = context.elements.resolve(declared_name(name->view()));
-        ComplexParsedType::define_inline_type(element, id, local_context);
+        ComplexParsedType::define_inline_type({ element, *this }, id, context);
     }
 
     for (const auto attribute : schema_.children("attribute", ns_uri)) {
         const auto name = attribute.attribute("name");
         if (!name)
             throw error{ "Missing required xs:attribute/@name on global attribute" };
+
         const auto id = context.attributes.at(declared_name(name->view()));
-        ComplexParsedType::define_inline_type(attribute, id, local_context);
+        ComplexParsedType::define_inline_type({ attribute, *this }, id, context);
     }
 }
 

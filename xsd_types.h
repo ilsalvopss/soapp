@@ -42,10 +42,26 @@ struct SchemaContext {
     wsdl::TypeTable& types;
     ElementTable& elements;
     AttributeTable& attributes;
+
     std::unordered_set<std::string> visited_documents;
-    std::string_view target_namespace;
-    bool elements_qualified = false;
-    bool attributes_qualified = false;
+};
+
+// This is a wrapper around an XML node that is known to be part of an XSD schema.
+// As such it provides fast access to the schema()
+// Borrowed view: both the schema and its XML document must outlive this node.
+class node_view : public xml::node_view {
+    const XSDSchema* schema_;
+
+public:
+    node_view(const xml::node_view& node, const XSDSchema& schema) noexcept :
+        xml::node_view{node}, schema_{&schema} {}
+
+    [[nodiscard]] const XSDSchema& schema() const noexcept { return *schema_; }
+
+    // Inherited methods return XML views; attach a schema explicitly when needed.
+
+    [[nodiscard]] xml::qname local_element_name(std::string_view name) const;
+    [[nodiscard]] xml::qname local_attribute_name(std::string_view name) const;
 };
 
 // Parsed simple-type definition, with dependencies represented by TypeRef(s)
@@ -149,7 +165,7 @@ private:
     explicit ComplexParsedType(Definition definition);
 
 public:
-    static ComplexParsedType from_node(const xml::node_view& complex_type, SchemaContext& context);
+    static ComplexParsedType from_node(const node_view& complex_type, SchemaContext& context);
 
     [[nodiscard]] const Definition& definition() const noexcept;
 
@@ -161,7 +177,7 @@ private:
 
     // Resolves a declaration's type and parses its inline definition, if present.
     static TypeRef parse_declaration_type(
-        const xml::node_view& declaration,
+        const node_view& declaration,
         bool allow_complex,
         SchemaContext& context);
 
@@ -169,21 +185,21 @@ private:
     static TypeRef declaration_type(const xml::node_view& declaration, bool allow_complex, wsdl::TypeTable& type_table);
 
     // Defines a declaration's inline type at the supplied type ID, if present.
-    static void define_inline_type(const xml::node_view& declaration, TypeRef id, SchemaContext& context);
+    static void define_inline_type(const node_view& declaration, TypeRef id, SchemaContext& context);
 
-    static Element parse_element(const xml::node_view& element, SchemaContext& context);
+    static Element parse_element(const node_view& element, SchemaContext& context);
 
-    static Attribute parse_attribute(const xml::node_view& attribute, SchemaContext& context);
+    static Attribute parse_attribute(const node_view& attribute, SchemaContext& context);
 
-    static std::vector<Attribute> parse_attributes(const xml::node_view& container, SchemaContext& context);
+    static std::vector<Attribute> parse_attributes(const node_view& container, SchemaContext& context);
 
-    static Sequence parse_sequence(const xml::node_view& sequence, SchemaContext& context);
+    static Sequence parse_sequence(const node_view& sequence, SchemaContext& context);
 
-    static ComplexParsedType parse_direct_content(const xml::node_view& complex_type, SchemaContext& context);
+    static ComplexParsedType parse_direct_content(const node_view& complex_type, SchemaContext& context);
 
-    static ComplexParsedType parse_simple_content(const xml::node_view& simple_content, SchemaContext& context);
+    static ComplexParsedType parse_simple_content(const node_view& simple_content, SchemaContext& context);
 
-    static ComplexParsedType parse_complex_content(const xml::node_view& complex_content, SchemaContext& context);
+    static ComplexParsedType parse_complex_content(const node_view& complex_content, SchemaContext& context);
 };
 
 class XSDSchema {
@@ -199,6 +215,8 @@ public:
     explicit XSDSchema(xml::node_view schema, xml::uri&& base);
 
     [[nodiscard]] const std::string& target_namespace() const noexcept { return target_namespace_; }
+    [[nodiscard]] bool elements_qualified() const noexcept { return elements_qualified_; }
+    [[nodiscard]] bool attributes_qualified() const noexcept { return attributes_qualified_; }
 
     // Declare named types and (named) global elements
     void declare_types(SchemaContext& context) const;
@@ -226,6 +244,8 @@ private:
 
     xml::node_view schema_;                  // the schema node itself, which is the root of this schema
     std::string target_namespace_;           // the target namespace of this schema, if any
+    bool elements_qualified_ = false;        // whether elements are qualified by default (schema/@elementFormDefault)
+    bool attributes_qualified_ = false;      // whether attrs are qualified by default (schema/@attributeFormDefault)
     xml::uri base_;                          // the base URI of this schema (<import>s somewhat need it)
     std::vector<XSDSchema> imported_schemas; // XSD schemas imported via <import> and <include> elements
 };
