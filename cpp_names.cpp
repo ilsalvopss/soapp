@@ -353,7 +353,7 @@ void Names::assign_member_names(const wsdl::TypeTable& types) {
                 continue;
 
             auto& name = named.elements[i];
-            name = claim(identifier(element.name), used);
+            name = claim(identifier(element.name.local_name()), used);
             assigned_in_scope.emplace(name);
         }
 
@@ -361,7 +361,7 @@ void Names::assign_member_names(const wsdl::TypeTable& types) {
             if (attributes[i].prohibited)
                 continue;
             auto& name = named.attributes[i];
-            name = claim(identifier(attributes[i].name), used);
+            name = claim(identifier(attributes[i].name.local_name()), used);
             assigned_in_scope.emplace(name);
         }
 
