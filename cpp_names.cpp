@@ -80,10 +80,13 @@ namespace {
 }
 
 // Claim names in source order, reserving the enclosing class name and any inherited members.
-[[nodiscard]] std::vector<std::string> claim_member_names(const auto& members, const std::string& owner,
-                                                          std::unordered_set<std::string> used = {}) {
+// `members` is a range of objects with a `get_name()` method.
+[[nodiscard]] std::vector<std::string> claim_names(const auto& members, const std::string& owner,
+                                                   std::unordered_set<std::string> used = {}) {
     used.emplace(owner);
     std::vector<std::string> names;
+    names.reserve(members.size());
+
     for (const auto& member : members)
         names.push_back(claim(identifier(member.get_name()), used));
 
@@ -110,40 +113,45 @@ void explode_into_parts(std::vector<std::string>& parts, std::string_view value,
     std::vector<std::string> parts;
 
     if (uri.starts_with("http://") || uri.starts_with("https://")) {
-        uri.remove_prefix(uri.find("://") + 3);
-        const auto end = uri.find_first_of("/?#");
-        auto host = uri.substr(0, end);
-        if (host.starts_with("www."))
+        uri.remove_prefix(uri.find("://") + 3);              // skip scheme
+
+        const auto host_end = uri.find_first_of("/?#");
+        auto host = uri.substr(0, host_end);
+        if (host.starts_with("www."))                          // skip www prefix
             host.remove_prefix(4);
 
         std::vector<std::string> labels;
-        explode_into_parts(labels, host, ".");
+        explode_into_parts(labels, host, "."); // split host into labels
 
         if (labels.size() > 1)
-            labels.pop_back(); // drop TLD
+            labels.pop_back();                                   // drop TLD
 
         for (auto it = labels.rbegin(); it != labels.rend(); ++it)
-            parts.push_back(*it);
+            parts.push_back(std::move(*it));               // reverse order for C++ namespace
 
-        if (end != std::string_view::npos) {
-            uri.remove_prefix(end);
+        if (host_end != std::string_view::npos) {                // path and query
+            uri.remove_prefix(host_end);
             const auto path_end = uri.find_first_of("?#");
+
             std::vector<std::string> path;
             explode_into_parts(path, uri.substr(0, path_end), "/");
+
             if (path.size() > 1 && path.back() == "wsdl")
-                path.pop_back();
+                path.pop_back();                                 // drop trailing wsdl extension
+
             parts.insert(parts.end(), path.begin(), path.end());
+
             if (path_end != std::string_view::npos)
                 explode_into_parts(parts, uri.substr(path_end), "?#&=");
         }
-    } else {
+    } else { // not http(s)://, just split on common URI delimiters
         explode_into_parts(parts, uri, ":/?#&=");
     }
 
     if (parts.empty())
         return "no_namespace";
 
-    std::string result = parts.front();
+    std::string result = std::move(parts.front());
     for (std::size_t i = 1; i < parts.size(); ++i)
         result += "::" + parts[i];
 
@@ -377,18 +385,18 @@ void Names::assign_declaration_names(const wsdl::CompilationContext& context) {
         auto& [local, members] = messages_[name];
         auto& used_in_scope = used[std::string{ namespace_name(name.ns_uri()) }];
         local = claim(identifier(name.local_name()), used_in_scope);
-        members = claim_member_names(message.get_parts(), local);
+        members = claim_names(message.get_parts(), local);
     }
 
-    // 4. Claim port-type names and operations, reserving inherited endpoint members
-    const std::unordered_set<std::string> endpoint_members{"get_url", "set_url", "invoke"};
+    // 4. Claim port-type names and operations, reserving the template parameter and inherited endpoint members
+    const std::unordered_set<std::string> port_type_reserved{"Transport", "get_url", "set_url", "invoke"};
 
     for (const auto& [name, port_type] : context.port_types) {
         auto& [local, members] = port_types_[name];
         auto& used_in_scope = used[std::string{ namespace_name(name.ns_uri()) }];
-        used_in_scope.insert(endpoint_members.begin(), endpoint_members.end());
+        used_in_scope.insert(port_type_reserved.begin(), port_type_reserved.end());
         local = claim(identifier(name.local_name()), used_in_scope);
-        members = claim_member_names(port_type.get_operations(), local, endpoint_members);
+        members = claim_names(port_type.get_operations(), local, port_type_reserved);
     }
 }
 
