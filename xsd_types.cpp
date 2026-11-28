@@ -244,16 +244,14 @@ SimpleParsedType SimpleParsedType::from_node(const xml::node_view& simple_type, 
     throw error{ "Unsupported xs:simpleType variety" };
 }
 
+// https://www.w3.org/TR/xmlschema-1/#element-restriction
 SimpleParsedType SimpleParsedType::parse_restriction(const xml::node_view& restriction, wsdl::TypeTable& type_table) {
     const auto base = restriction.attribute("base");
     const auto inline_simple_type = restriction.child("simpleType", ns_uri);
 
     // The spec says there must be exactly one xs:restriction/@base or xs:restriction/xs:simpleType child, not both.
-    if (!base && !inline_simple_type)
-        throw error{ "Missing required xs:restriction/@base or xs:restriction/xs:simpleType" };
-
-    if (base && inline_simple_type)
-        throw error{ "Both xs:restriction/@base and xs:restriction/xs:simpleType are present; only one is allowed" };
+    if (base.has_value() == inline_simple_type.has_value())
+        throw error{ "xs:restriction must contain exactly one of @base or xs:simpleType" };
 
     if (!base) {
         auto inline_type = from_node(*inline_simple_type, type_table);
@@ -270,6 +268,7 @@ SimpleParsedType SimpleParsedType::parse_restriction(const xml::node_view& restr
     return SimpleParsedType{ Restriction{ base_id } };
 }
 
+// https://www.w3.org/TR/xmlschema-1/#element-list
 SimpleParsedType SimpleParsedType::parse_list(const xml::node_view& list, wsdl::TypeTable& type_table) {
     TypeRef item_id;
 
@@ -288,6 +287,7 @@ SimpleParsedType SimpleParsedType::parse_list(const xml::node_view& list, wsdl::
     return SimpleParsedType{ List{ item_id } };
 }
 
+// https://www.w3.org/TR/xmlschema-1/#element-union
 SimpleParsedType SimpleParsedType::parse_union(const xml::node_view& union_, wsdl::TypeTable& type_table) {
     std::vector<TypeRef> member_types;
 
@@ -307,7 +307,8 @@ SimpleParsedType SimpleParsedType::parse_union(const xml::node_view& union_, wsd
         }
     }
 
-    // Explicit references precede inline definitions; keep both as TypeRefs for now.
+    // Explicit references precede inline definitions by the spec;
+
     for (const auto simple_type : union_.children("simpleType", ns_uri)) {
         auto inline_type = from_node(simple_type, type_table);
         const auto member_id = type_table.add_anonymous();
@@ -317,8 +318,6 @@ SimpleParsedType SimpleParsedType::parse_union(const xml::node_view& union_, wsd
 
     if (member_types.empty())
         throw error{ "xs:union must contain at least one member type" };
-
-    // TODO: this is still incomplete, clearly
 
     return SimpleParsedType{ Union{ std::move(member_types) } };
 }
