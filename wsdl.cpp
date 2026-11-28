@@ -46,9 +46,6 @@ WSDL11::WSDL11(xml::document&& doc) :
             continue;
         }
 
-        std::cerr << "Found wsdl:import: location=" << *location_attr
-                  << ", namespace=" << *namespace_attr << std::endl;
-
         auto resolved_uri = base().resolve(location_attr->zview());
         if (!base().local() && resolved_uri.local()) {
             std::cerr << "Remote WSDL wants to import local file... smelly?? Skipping" << std::endl;
@@ -222,7 +219,6 @@ void WSDL11::parse_port_types(CompilationContext& context) const {
 }
 
 void WSDL11::parse_types(CompilationContext& context) const {
-    // declaration phase!
     xsd::SchemaContext declaration_context{ context.types, context.elements, context.attributes };
     declare_schemas(declaration_context);
 
