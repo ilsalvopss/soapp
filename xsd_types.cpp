@@ -261,8 +261,11 @@ xml::qname XSDSchema::declared_name(const std::string_view name) const {
 bool XSDSchema::mark_visited(SchemaContext& context) const {
     // https://en.cppreference.com/cpp/container/unordered_set/emplace
 
+    auto id = std::string { base_.string() };
+    id += "@" + target_namespace_ ;
+
     if (document_)
-        return context.visited_documents.emplace(base_.string()).second;
+        return context.visited_documents.emplace(std::hash<std::string>{}(id)).second;
 
     return true;
 }

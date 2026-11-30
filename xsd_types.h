@@ -44,7 +44,7 @@ struct SchemaContext {
     ElementTable& elements;
     AttributeTable& attributes;
 
-    std::unordered_set<std::string> visited_documents;
+    std::unordered_set<size_t> visited_documents;
 };
 
 // This is a wrapper around an XML node that is known to be part of an XSD schema.
