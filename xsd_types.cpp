@@ -174,12 +174,13 @@ XSDSchema::XSDSchema(const xml::node_view schema, xml::uri&& base) :
     // - include is for schemas in the same namespace (targetNamespace), so definitions are merged into this schema
     // - import is for schemas in a different namespace (targetNamespace)
 
+    // https://www.w3.org/TR/xmlschema-1/#layer2
+    // § 4.2.1
     for (const auto include : schema_.children("include", ns_uri)) {
         const auto schemaLocation_attr = include.attribute("schemaLocation");
         if (!schemaLocation_attr) {
-            // § 4.2.1
-            // It is not an error for the ·actual value· of the schemaLocation [attribute] to fail
-            // to resolve it all, in which case no corresponding inclusion is performed
+            // "It is not an error for the ·actual value· of the schemaLocation [attribute] to fail
+            // to resolve it all, in which case no corresponding inclusion is performed"
             continue;
         }
 
@@ -191,16 +192,31 @@ XSDSchema::XSDSchema(const xml::node_view schema, xml::uri&& base) :
 
         const auto schema_content = io::fetch(resolved_uri.string());
 
-        auto doc = xml::document::parse(schema_content, std::move(resolved_uri));
-        imported_schemas.emplace_back(std::move(doc));
+        auto candidate = XSDSchema { xml::document::parse(schema_content, std::move(resolved_uri)) };
+
+        // "Such included schema documents must either have the same targetNamespace as the <include>ing schema
+        // document, or no targetNamespace at all, in which case the <include>d schema document is converted
+        // to the <include>ing schema document's targetNamespace"
+        if (!candidate.target_namespace().empty()) {
+            if (candidate.target_namespace() != target_namespace_)
+                throw error{ "Included schema targetNamespace does not match including schema" };
+        } else {
+            candidate.target_namespace_ = target_namespace_;
+        }
+
+        imported_schemas.push_back(std::move(candidate));
     }
 
+    // https://www.w3.org/TR/xmlschema-1/#layer2
+    // § 4.2.3
     for (const auto import : schema_.children("import", ns_uri)) {
         const auto namespace_attr = import.attribute("namespace");
         const auto schemaLocation_attr = import.attribute("schemaLocation");
 
+        // When no schemaLocation [attribute] is present, the schema author is leaving the identification of
+        // that schema to the instance, application or user, via the mechanisms described [...] in §4.3"
         if (!schemaLocation_attr)
-            throw error{"Missing required xs:import/@schemaLocation"};
+            throw error{ "Missing required xs:import/@schemaLocation" };
 
         xml::uri resolved_uri = base_.resolve(schemaLocation_attr->zview());
         if (!base_.local() && resolved_uri.local()) {
@@ -210,10 +226,22 @@ XSDSchema::XSDSchema(const xml::node_view schema, xml::uri&& base) :
 
         const auto schema_content = io::fetch(resolved_uri.string());
 
-        auto doc = xml::document::parse(schema_content, std::move(resolved_uri));
-        auto imported_schema = XSDSchema{ std::move(doc) };
-        if (namespace_attr && imported_schema.target_namespace() != namespace_attr->view())
-            throw error{"Imported schema targetNamespace does not match xs:import/@namespace"};
+        auto imported_schema = XSDSchema{ xml::document::parse(schema_content, std::move(resolved_uri)) };
+        if (namespace_attr) {
+            // 1.1 If the namespace [attribute] is present, then its ·actual value· must not match
+            // the ·actual value· of the enclosing <schema>'s targetNamespace [attribute].
+            if (target_namespace() == namespace_attr->view())
+                throw error{ "Imported schema has same targetNamespace as importing schema" };
+
+            // 3.1 If there is a namespace [attribute], then its ·actual value· must be identical to
+            // the ·actual value· of the targetNamespace [attribute] of SII.
+            if (imported_schema.target_namespace() != namespace_attr->view())
+                throw error{ "Imported schema targetNamespace does not match xs:import/@namespace" };
+        } else {
+            // 1.2 "If the namespace attribute is not present, then the enclosing <schema> must have a targetNamespace"
+            if (target_namespace().empty())
+                throw error{ "Missing required xs:import/@namespace" };
+        }
 
         imported_schemas.push_back(std::move(imported_schema));
     }
