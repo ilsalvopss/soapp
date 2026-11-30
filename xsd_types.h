@@ -60,7 +60,12 @@ public:
 
     [[nodiscard]] const XSDSchema& schema() const noexcept { return *schema_; }
 
-    // Inherited methods return XML views; attach a schema explicitly when needed.
+    // Resolve a QName, applying this schema's namespace adoption when needed.
+    [[nodiscard]] xml::qname resolve_qname(std::string_view value) const;
+
+    [[nodiscard]] std::vector<node_view> children() const;
+    [[nodiscard]] std::vector<node_view> children(std::string_view local_name, std::string_view namespace_uri) const;
+    [[nodiscard]] std::optional<node_view> child(std::string_view local_name, std::string_view ns_uri) const noexcept;
 
     [[nodiscard]] xml::qname local_element_name(std::string_view name) const;
     [[nodiscard]] xml::qname local_attribute_name(std::string_view name) const;
@@ -90,13 +95,13 @@ private:
     explicit SimpleParsedType(Definition definition);
 
 public:
-    [[nodiscard]] static SimpleParsedType from_node(const xml::node_view& simple_type, wsdl::TypeTable& type_table);
+    [[nodiscard]] static SimpleParsedType from_node(const node_view& simple_type, wsdl::TypeTable& type_table);
 
-    static SimpleParsedType parse_restriction(const xml::node_view& restriction, wsdl::TypeTable& type_table);
+    static SimpleParsedType parse_restriction(const node_view& restriction, wsdl::TypeTable& type_table);
 
-    static SimpleParsedType parse_list(const xml::node_view& list, wsdl::TypeTable& type_table);
+    static SimpleParsedType parse_list(const node_view& list, wsdl::TypeTable& type_table);
 
-    static SimpleParsedType parse_union(const xml::node_view& union_, wsdl::TypeTable& type_table);
+    static SimpleParsedType parse_union(const node_view& union_, wsdl::TypeTable& type_table);
 
     [[nodiscard]] const Definition& definition() const noexcept;
 
@@ -194,7 +199,7 @@ private:
         SchemaContext& context);
 
     // Resolves a named or default type, or reserves an ID for an inline type.
-    static TypeRef declaration_type(const xml::node_view& declaration, bool allow_complex, wsdl::TypeTable& type_table);
+    static TypeRef declaration_type(const node_view& declaration, bool allow_complex, wsdl::TypeTable& type_table);
 
     // Defines a declaration's inline type at the supplied type ID, if present.
     static void define_inline_type(const node_view& declaration, TypeRef id, SchemaContext& context);
