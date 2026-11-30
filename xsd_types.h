@@ -16,6 +16,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -219,13 +220,14 @@ public:
     XSDSchema& operator=(const XSDSchema&) = delete;
 
     XSDSchema(XSDSchema&&) noexcept = default;
-    XSDSchema& operator=(XSDSchema&&) noexcept = default;
+    XSDSchema& operator=(XSDSchema&&) noexcept = delete;
 
-    explicit XSDSchema(xml::document&& doc);
+    explicit XSDSchema(xml::document&& doc, const std::optional<std::string_view>& base_ns = std::nullopt);
 
-    explicit XSDSchema(xml::node_view schema, xml::uri&& base);
+    explicit XSDSchema(xml::node_view schema, xml::uri&& base, const std::optional<std::string_view>& base_ns = std::nullopt);
 
     [[nodiscard]] const std::string& target_namespace() const noexcept { return target_namespace_; }
+    [[nodiscard]] bool namespace_adopted() const noexcept { return namespace_adopted_; }
     [[nodiscard]] bool elements_qualified() const noexcept { return elements_qualified_; }
     [[nodiscard]] bool attributes_qualified() const noexcept { return attributes_qualified_; }
 
@@ -238,8 +240,13 @@ public:
     void define_types(SchemaContext& context) const;
 
 private:
-    // (Construction helper) Find the target namespace of this schema, if any.
-    [[nodiscard]] static std::string find_target_namespace(const xml::node_view& schema);
+    using NsInfo = std::pair<std::string, bool>; // namespace URI, namespace adopted?
+
+    XSDSchema(xml::node_view schema, xml::uri&& base, NsInfo ns_info);
+
+    // (Construction helper) Find the effective target namespace and whether it was adopted.
+    [[nodiscard]] static NsInfo find_target_namespace(const xml::node_view& schema,
+                                                      const std::optional<std::string_view>& base_ns = std::nullopt);
 
     // Given a local name, return the qualified name in this schema's target namespace.
     [[nodiscard]] xml::qname declared_name(std::string_view name) const;
@@ -253,11 +260,13 @@ private:
     // schemas should actually inherit from document; however I guess this is a reasonable compromise for now
     std::unique_ptr<xml::document> document_;
 
-    xml::node_view schema_;                  // the schema node itself, which is the root of this schema
+    const xml::node_view schema_;                  // the schema node itself, which is the root of this schema
     std::string target_namespace_;           // the target namespace of this schema, if any
-    bool elements_qualified_ = false;        // whether elements are qualified by default (schema/@elementFormDefault)
-    bool attributes_qualified_ = false;      // whether attrs are qualified by default (schema/@attributeFormDefault)
+    const bool namespace_adopted_;                 // whether the target namespace was adopted from an include
+    const bool elements_qualified_ = false;        // whether elements are qualified by default (schema/@elementFormDefault)
+    const bool attributes_qualified_ = false;      // whether attrs are qualified by default (schema/@attributeFormDefault)
     xml::uri base_;                          // the base URI of this schema (<import>s somewhat need it)
+
     std::vector<XSDSchema> imported_schemas; // XSD schemas imported via <import> and <include> elements
 };
 

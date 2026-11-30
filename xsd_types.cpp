@@ -20,7 +20,7 @@ namespace {
 
 // https://www.w3.org/TR/xmlschema-1/#Attribute_Declaration_details
 // https://www.w3.org/TR/xmlschema-1/#Element_Declaration_details
-bool parse_form_attr(const xml::node_view& node, const xml::zstring_view attribute, const bool default_qualified) {
+bool parse_qualified_attr(const xml::node_view& node, const xml::zstring_view attribute, const bool default_qualified) {
     if (const auto form = node.attribute(attribute)) {
         if (form->view() == "qualified")
             return true;
@@ -36,14 +36,14 @@ bool parse_form_attr(const xml::node_view& node, const xml::zstring_view attribu
 } // namespace
 
 xml::qname node_view::local_element_name(const std::string_view name) const {
-    const auto ns = parse_form_attr(*this, "form", schema().elements_qualified())
+    const auto ns = parse_qualified_attr(*this, "form", schema().elements_qualified())
                         ? schema().target_namespace() : std::string_view{};
 
     return xml::qname{ name, ns };
 }
 
 xml::qname node_view::local_attribute_name(const std::string_view name) const {
-    const auto ns = parse_form_attr(*this, "form", schema().attributes_qualified())
+    const auto ns = parse_qualified_attr(*this, "form", schema().attributes_qualified())
                         ? schema().target_namespace() : std::string_view{};
 
     return xml::qname{ name, ns };
@@ -158,17 +158,25 @@ ComplexParsedType::ContentView ComplexParsedType::content() const {
     };
 }
 
-XSDSchema::XSDSchema(xml::document&& doc) : XSDSchema(doc.root().value(), doc.base()) {
+XSDSchema::XSDSchema(xml::document&& doc, const std::optional<std::string_view>& base_ns) :
+    XSDSchema(doc.root().value(), doc.base(), base_ns) {
     document_ = std::make_unique<xml::document>(std::move(doc));
 }
 
-XSDSchema::XSDSchema(const xml::node_view schema, xml::uri&& base) :
-    schema_{schema}, target_namespace_{find_target_namespace(schema)}, base_{base} {
+XSDSchema::XSDSchema(const xml::node_view schema, xml::uri&& base, const std::optional<std::string_view>& base_ns) :
+    XSDSchema(schema, std::move(base), find_target_namespace(schema, base_ns)) {}
+
+XSDSchema::XSDSchema(const xml::node_view schema, xml::uri&& base, NsInfo ns_info) :
+                     schema_{schema},
+                     target_namespace_{std::move(ns_info.first)},
+                     namespace_adopted_{ns_info.second},
+                     elements_qualified_{parse_qualified_attr(schema_, "elementFormDefault", false)},
+                     attributes_qualified_{parse_qualified_attr(schema_, "attributeFormDefault", false)},
+                     base_{base} {
     if (!schema_.is("schema", ns_uri))
         throw error{"Expected xs:schema"};
 
-    elements_qualified_ = parse_form_attr(schema_, "elementFormDefault", false);
-    attributes_qualified_ = parse_form_attr(schema_, "attributeFormDefault", false);
+    const auto declared_namespace = namespace_adopted_ ? std::string_view{} : std::string_view{target_namespace_};
 
     // As far as I understood, <import> and <include> both allow to "include" other schemas, but:
     // - include is for schemas in the same namespace (targetNamespace), so definitions are merged into this schema
@@ -192,16 +200,16 @@ XSDSchema::XSDSchema(const xml::node_view schema, xml::uri&& base) :
 
         const auto schema_content = io::fetch(resolved_uri.string());
 
-        auto candidate = XSDSchema { xml::document::parse(schema_content, std::move(resolved_uri)) };
+        auto candidate = XSDSchema {
+            xml::document::parse(schema_content, std::move(resolved_uri)), target_namespace_
+        };
 
         // "Such included schema documents must either have the same targetNamespace as the <include>ing schema
         // document, or no targetNamespace at all, in which case the <include>d schema document is converted
         // to the <include>ing schema document's targetNamespace"
-        if (!candidate.target_namespace().empty()) {
-            if (candidate.target_namespace() != target_namespace_)
+        if (!candidate.namespace_adopted() && !candidate.target_namespace().empty()) {
+            if (candidate.target_namespace() != declared_namespace)
                 throw error{ "Included schema targetNamespace does not match including schema" };
-        } else {
-            candidate.target_namespace_ = target_namespace_;
         }
 
         imported_schemas.push_back(std::move(candidate));
@@ -230,7 +238,7 @@ XSDSchema::XSDSchema(const xml::node_view schema, xml::uri&& base) :
         if (namespace_attr) {
             // 1.1 If the namespace [attribute] is present, then its ·actual value· must not match
             // the ·actual value· of the enclosing <schema>'s targetNamespace [attribute].
-            if (target_namespace() == namespace_attr->view())
+            if (declared_namespace == namespace_attr->view())
                 throw error{ "Imported schema has same targetNamespace as importing schema" };
 
             // 3.1 If there is a namespace [attribute], then its ·actual value· must be identical to
@@ -239,7 +247,7 @@ XSDSchema::XSDSchema(const xml::node_view schema, xml::uri&& base) :
                 throw error{ "Imported schema targetNamespace does not match xs:import/@namespace" };
         } else {
             // 1.2 "If the namespace attribute is not present, then the enclosing <schema> must have a targetNamespace"
-            if (target_namespace().empty())
+            if (declared_namespace.empty())
                 throw error{ "Missing required xs:import/@namespace" };
         }
 
@@ -247,9 +255,13 @@ XSDSchema::XSDSchema(const xml::node_view schema, xml::uri&& base) :
     }
 }
 
-std::string XSDSchema::find_target_namespace(const xml::node_view& schema) {
+XSDSchema::NsInfo XSDSchema::find_target_namespace(const xml::node_view& schema,
+                                                const std::optional<std::string_view>& base_ns) {
     if (const auto target_ns = schema.attribute("targetNamespace"))
-        return std::string{ target_ns->view() };
+        return { std::string{ target_ns->view() }, false };
+
+    if (base_ns)
+        return { std::string{ *base_ns }, !base_ns->empty() };
 
     return {};
 }
