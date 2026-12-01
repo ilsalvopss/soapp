@@ -22,9 +22,9 @@ namespace {
 // https://www.w3.org/TR/xmlschema-1/#Element_Declaration_details
 bool parse_qualified_attr(const xml::node_view& node, const xml::zstring_view attribute, const bool default_qualified) {
     if (const auto form = node.attribute(attribute)) {
-        if (form->view() == "qualified")
+        if (form->is("qualified"))
             return true;
-        if (form->view() == "unqualified")
+        if (form->is("unqualified"))
             return false;
 
         throw error{ "Invalid @form value" };

@@ -71,8 +71,8 @@ AttributeUse AttributeUse::from_node(const node_view& attribute, SchemaContext& 
 
     return AttributeUse {
         .declaration = std::move(declaration),
-        .required = use && use->view() == "required",
-        .prohibited = use && use->view() == "prohibited"
+        .required = use && use->is("required"),
+        .prohibited = use && use->is("prohibited")
     };
 }
 
