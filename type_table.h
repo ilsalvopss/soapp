@@ -19,6 +19,7 @@
 
 namespace soapp::wsdl {
 
+// TODO: (maybe?) this should be in xsd namespace as virtually all WSDL types are XSD types
 class TypeTable {
 public:
     using Definition = std::variant<

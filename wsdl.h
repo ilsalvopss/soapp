@@ -23,7 +23,7 @@ namespace soapp::wsdl {
 struct CompilationContext {
     TypeTable types;
     xsd::ElementTable elements;
-    xsd::AttributeTable attributes;
+    xsd::AttributeTable attributes{ types };
     MessageTable messages;
     PortTypeTable port_types;
 };

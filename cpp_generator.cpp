@@ -112,7 +112,7 @@ void write_sequence(const std::span<const xsd::ComplexParsedType::Element> eleme
     }
 }
 
-void write_attributes(const std::span<const xsd::ComplexParsedType::Attribute> attributes, const Names& names,
+void write_attributes(const std::span<const xsd::AttributeUse> attributes, const Names& names,
                       const TypeRef owner, CodeWriter& writer) {
     for (std::size_t i = 0; i < attributes.size(); ++i) {
         const auto& attribute = attributes[i];
@@ -123,7 +123,7 @@ void write_attributes(const std::span<const xsd::ComplexParsedType::Attribute> a
         const auto wrapper =
             attribute.required ? "" : "::std::optional";
 
-        write_field(attribute.type, names.attribute(owner, i), wrapper, names, writer);
+        write_field(attribute.declaration.type(), names.attribute(owner, i), wrapper, names, writer);
     }
 }
 

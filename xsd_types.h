@@ -5,6 +5,7 @@
 #ifndef SOAPP_XSD_TYPES_H
 #define SOAPP_XSD_TYPES_H
 
+#include "attribute_table.h"
 #include "type_ids.h"
 #include "xml.h"
 
@@ -14,7 +15,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <variant>
@@ -38,7 +38,6 @@ public:
 
 class XSDSchema;
 class ElementTable;
-using AttributeTable = std::unordered_map<xml::qname, TypeRef, xml::qname::hash>;
 
 struct SchemaContext {
     wsdl::TypeTable& types;
@@ -71,6 +70,15 @@ public:
     [[nodiscard]] xml::qname local_attribute_name(std::string_view name) const;
 };
 
+// Resolve a named or default type, or reserve an ID for an inline type.
+[[nodiscard]] TypeRef declaration_type(const node_view& declaration, bool allow_complex, wsdl::TypeTable& type_table);
+
+// Define a declaration's inline type at the supplied type ID, if present.
+void define_inline_type(const node_view& declaration, TypeRef id, SchemaContext& context);
+
+// Resolve a declaration's type and parse its inline definition, if present.
+[[nodiscard]] TypeRef parse_declaration_type(const node_view& declaration, bool allow_complex, SchemaContext& context);
+
 // Parsed simple-type definition, with dependencies represented by TypeRef(s)
 // https://www.w3.org/TR/xmlschema-1/#Simple_Type_Definitions
 class SimpleParsedType {
@@ -95,6 +103,8 @@ private:
     explicit SimpleParsedType(Definition definition);
 
 public:
+    [[nodiscard]] static SimpleParsedType make_list(TypeRef item_type);
+
     [[nodiscard]] static SimpleParsedType from_node(const node_view& simple_type, wsdl::TypeTable& type_table);
 
     static SimpleParsedType parse_restriction(const node_view& restriction, wsdl::TypeTable& type_table);
@@ -114,8 +124,6 @@ public:
 // https://www.w3.org/TR/xmlschema-1/#Complex_Type_Definitions
 class ComplexParsedType {
 public:
-    friend class XSDSchema;
-
     enum class Derivation {
         none,
         extension,
@@ -133,27 +141,20 @@ public:
         Occurs occurs;
     };
 
-    struct Attribute {
-        xml::qname name;
-        TypeRef type{};
-        bool required = false;
-        bool prohibited = false;
-    };
-
     struct Sequence {
         std::vector<Element> elements;
     };
 
     struct DirectContent {
         std::optional<Sequence> sequence;
-        std::vector<Attribute> attributes;
+        std::vector<AttributeUse> attributes;
     };
 
     // Simple-valued content derived from a base type, with attribute declarations.
     struct SimpleContent {
         TypeRef base;
         Derivation derivation;
-        std::vector<Attribute> attributes;
+        std::vector<AttributeUse> attributes;
     };
 
     // Complex content derived from a base type, with element and attribute declarations.
@@ -161,7 +162,7 @@ public:
         TypeRef base;
         Derivation derivation;
         std::optional<Sequence> sequence;
-        std::vector<Attribute> attributes;
+        std::vector<AttributeUse> attributes;
     };
 
     using Definition = std::variant<DirectContent, SimpleContent, ComplexContent>;
@@ -171,7 +172,7 @@ public:
         std::optional<TypeRef> base;
         Derivation derivation = Derivation::none;
         std::span<const Element> elements;
-        std::span<const Attribute> attributes;
+        std::span<const AttributeUse> attributes;
     };
 
 private:
@@ -192,23 +193,9 @@ public:
 private:
     static Occurs parse_occurs(const xml::node_view& element);
 
-    // Resolves a declaration's type and parses its inline definition, if present.
-    static TypeRef parse_declaration_type(
-        const node_view& declaration,
-        bool allow_complex,
-        SchemaContext& context);
-
-    // Resolves a named or default type, or reserves an ID for an inline type.
-    static TypeRef declaration_type(const node_view& declaration, bool allow_complex, wsdl::TypeTable& type_table);
-
-    // Defines a declaration's inline type at the supplied type ID, if present.
-    static void define_inline_type(const node_view& declaration, TypeRef id, SchemaContext& context);
-
     static Element parse_element(const node_view& element, SchemaContext& context);
 
-    static Attribute parse_attribute(const node_view& attribute, SchemaContext& context);
-
-    static std::vector<Attribute> parse_attributes(const node_view& container, SchemaContext& context);
+    static std::vector<AttributeUse> parse_attributes(const node_view& container, SchemaContext& context);
 
     static Sequence parse_sequence(const node_view& sequence, SchemaContext& context);
 

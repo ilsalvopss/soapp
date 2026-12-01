@@ -12,6 +12,7 @@ find_package(OpenSSL REQUIRED)
 find_package(CURL REQUIRED)
 
 add_library(soapp
+    attribute_table.cpp
     cpp_generator.cpp
     cpp_names.cpp
     element_table.cpp

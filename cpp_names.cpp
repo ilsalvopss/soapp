@@ -339,7 +339,7 @@ void Names::assign_member_names(const wsdl::TypeTable& types) {
                 continue;
 
             auto& name = named.attributes[i];
-            name = claim(identifier(content.attributes[i].name.local_name()), used);
+            name = claim(identifier(content.attributes[i].declaration.name().local_name()), used);
             assigned_in_scope.emplace(name);
         }
 
