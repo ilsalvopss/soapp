@@ -7,6 +7,7 @@
 
 #include "libxml/xmlreader.h"
 #include "libxml/uri.h"
+#include "libxml/xmlstring.h"
 #include <fmt/chrono.h>
 
 #include <filesystem>
@@ -124,6 +125,10 @@ public:
 
     [[nodiscard]] const char* c_str() const noexcept {
         return ptr_ ? reinterpret_cast<const char*>(ptr_.get()) : "";
+    }
+
+    [[nodiscard]] bool is(const zstring_view value) const noexcept {
+        return xmlStrcmp(detail::as_xml(c_str()), detail::as_xml(value)) == 0;
     }
 
     [[nodiscard]] explicit operator bool() const noexcept {
