@@ -14,28 +14,19 @@
 
 namespace soapp::xsd {
 
-Attribute::Attribute(xml::qname name, const TypeRef type) : name_{std::move(name)}, type_{type} {}
+Attribute::Attribute(xml::qname name, const TypeRef type, std::optional<ValueConstraint> value_constraint) :
+                     name_{std::move(name)}, type_{type}, value_constraint_{std::move(value_constraint)} {}
 
-// https://www.w3.org/TR/xmlschema-1/#cAttribute_Declarations
-// § 3.2.2
-// "Attribute declarations can appear at the top level of a schema document,
-// or within complex type definitions, either as complete (local) declarations,
-// or by reference to top-level declarations, or within attribute group definitions"
-Attribute Attribute::from_node(const node_view& attribute, const Scope scope, SchemaContext& context) {
+// "the <attribute> element information item has <complexType> or <attributeGroup> as an ancestor"
+Attribute Attribute::from_local_node(const node_view& attribute, const SchemaContext& context) {
     const auto name = attribute.attribute("name");
     const auto ref = attribute.attribute("ref");
 
-    if (scope == Scope::global) {
-        if (!name)
-            throw error{ "Missing required xs:attribute/@name on global attribute" };
-        if (ref)
-            throw error{ "Unexpected @ref on global xs:attribute" };
-    } else {
-        if (!name && !ref)
-            throw error{ "xs:attribute must contain exactly one of @name or @ref" };
-    }
+    if (name.has_value() == ref.has_value())
+        throw error{ "xs:attribute must contain exactly one of @name or @ref" };
 
     if (ref) {
+        // ..  and the ref [attribute] is present
         if (attribute.attribute("type") ||
             attribute.attribute("form") ||
             attribute.child("simpleType", ns_uri) ||
@@ -54,11 +45,33 @@ Attribute Attribute::from_node(const node_view& attribute, const Scope scope, Sc
         return found->second;
     }
 
-    auto attribute_name = scope == Scope::global
-                            ? xml::qname{ name->view(), attribute.schema().target_namespace() }
-                            : attribute.local_attribute_name(name->view());
+    // .. and the ref [attribute] is absent
+    auto attr_name = attribute.local_attribute_name(name->view());
+    return Attribute {
+        std::move(attr_name),
+        declaration_type(attribute, false, context.types)
+    };
+}
 
-    return Attribute{ std::move(attribute_name), declaration_type(attribute, false, context.types) };
+// "the <attribute> element information item has <schema> as its parent"
+Attribute Attribute::from_global_node(const node_view& attribute, const SchemaContext& context) {
+    const auto name = attribute.attribute("name");
+    const auto ref = attribute.attribute("ref");
+    auto value_constraint = ValueConstraint::from_node(attribute);
+
+    if (!name)
+        throw error{ "Missing required xs:attribute/@name on global attribute" };
+    if (ref)
+        throw error{ "Unexpected @ref on global xs:attribute" };
+    if (attribute.attribute("use"))
+        throw error{ "Unexpected @use on global xs:attribute" };
+
+    auto attr_name = xml::qname{ name->view(), attribute.schema().target_namespace() };
+    return Attribute{
+        std::move(attr_name),
+        declaration_type(attribute, false, context.types),
+        std::move(value_constraint)
+    };
 }
 
 AttributeUse AttributeUse::from_node(const node_view& attribute, SchemaContext& context) {
@@ -66,13 +79,18 @@ AttributeUse AttributeUse::from_node(const node_view& attribute, SchemaContext& 
     if (use && !use->is("optional") && !use->is("required") && !use->is("prohibited"))
         throw error{ fmt::format("Invalid xs:attribute @use value '{}'", use->view()) };
 
-    auto declaration = Attribute::from_node(attribute, Attribute::Scope::local, context);
+    auto value_constraint = ValueConstraint::from_node(attribute);
+    if (use && value_constraint && value_constraint->kind == ValueConstraint::Kind::default_ && !use->is("optional"))
+        throw error{ "xs:attribute @use must be 'optional' when a default value is present" };
+
+    auto declaration = Attribute::from_local_node(attribute, context);
     define_inline_type(attribute, declaration.type(), context);
 
     return AttributeUse {
         .declaration = std::move(declaration),
         .required = use && use->is("required"),
-        .prohibited = use && use->is("prohibited")
+        .prohibited = use && use->is("prohibited"),
+        .value_constraint = std::move(value_constraint)
     };
 }
 

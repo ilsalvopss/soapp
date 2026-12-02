@@ -18,6 +18,7 @@ add_library(soapp
     element_table.cpp
     io.cpp
     type_table.cpp
+    value_constraint.cpp
     wsdl.cpp
     xml.cpp
     xsd_types.cpp

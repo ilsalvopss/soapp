@@ -10,6 +10,7 @@
 
 #include <fmt/format.h>
 
+#include <cassert>
 #include <charconv>
 #include <iostream>
 #include <span>
@@ -75,6 +76,8 @@ xml::qname node_view::resolve_qname(const std::string_view value) const {
 }
 
 xml::qname node_view::local_element_name(const std::string_view name) const {
+    assert(xml::node_view::name() == "element");
+
     const auto ns = parse_qualified_attr(*this, "form", schema().elements_qualified())
                         ? schema().target_namespace() : std::string_view{};
 
@@ -82,6 +85,8 @@ xml::qname node_view::local_element_name(const std::string_view name) const {
 }
 
 xml::qname node_view::local_attribute_name(const std::string_view name) const {
+    assert(xml::node_view::name() == "attribute");
+
     const auto ns = parse_qualified_attr(*this, "form", schema().attributes_qualified())
                         ? schema().target_namespace() : std::string_view{};
 
@@ -701,7 +706,7 @@ void XSDSchema::bind_elements(SchemaContext& context) const {
     }
 
     for (const auto attribute : schema.children("attribute", ns_uri)) {
-        auto declaration = Attribute::from_node(attribute, Attribute::Scope::global, context);
+        auto declaration = Attribute::from_global_node(attribute, context);
         const auto attribute_name = declaration.name();
 
         if (!context.attributes.emplace(attribute_name, std::move(declaration)).second) {
