@@ -70,7 +70,7 @@ WSDL11::WSDL11(xml::document&& doc) :
         // here we can have <xs:schema>s
 
         for (const auto schema : types->children()) {
-            xsd::XSDSchema xsd{ schema, base() };
+            xsd::XSDSchema xsd{ schema, xml::uri{ base() } };
 
             local_schemas.emplace_back(std::move(xsd));
         }

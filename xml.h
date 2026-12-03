@@ -236,7 +236,7 @@ public:
 
     [[nodiscard]] std::optional<node_view> root() const;
 
-    [[nodiscard]] uri base() const noexcept;
+    [[nodiscard]] const uri& base() const noexcept;
 
 private:
     using ptr = std::unique_ptr<xmlDoc, deleter>;

@@ -206,7 +206,7 @@ ComplexParsedType::ContentView ComplexParsedType::content() const {
 }
 
 XSDSchema::XSDSchema(xml::document&& doc, const std::optional<std::string_view>& base_ns) :
-    XSDSchema(doc.root().value(), doc.base(), base_ns) {
+    XSDSchema(doc.root().value(), xml::uri{ doc.base() }, base_ns) {
     document_ = std::make_unique<xml::document>(std::move(doc));
 }
 
@@ -219,7 +219,7 @@ XSDSchema::XSDSchema(const xml::node_view schema, xml::uri&& base, NsInfo ns_inf
                      namespace_adopted_{ns_info.second},
                      elements_qualified_{parse_qualified_attr(schema_, "elementFormDefault", false)},
                      attributes_qualified_{parse_qualified_attr(schema_, "attributeFormDefault", false)},
-                     base_{base} {
+                     base_{std::move(base)} {
     if (!schema_.is("schema", ns_uri))
         throw error{"Expected xs:schema"};
 

@@ -207,7 +207,7 @@ std::optional<node_view> document::root() const {
     return node_view{root};
 }
 
-uri document::base() const noexcept {
+const uri& document::base() const noexcept {
     return base_;
 }
 
