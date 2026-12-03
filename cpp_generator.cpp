@@ -84,17 +84,17 @@ void write_simple_type(const wsdl::TypeTable& types, const Names& names, const T
         base += '>';
     }
 
-    writer.line("struct " + std::string{ names.type(id) } + " : " + base + " {};");
+    writer.line("struct {} : {} {{}};", names.type(id), base);
 }
 
 void write_field(const TypeRef type, const std::string_view name, const std::string_view wrapper,
                  const Names& names, CodeWriter& writer) {
-    auto type_name = "::" + names.qualified_type(type);
+    const auto& type_name = names.qualified_type(type);
 
-    if (!wrapper.empty())
-        type_name = std::string{ wrapper } + '<' + type_name + '>';
-
-    writer.line(type_name + ' ' + std::string{ name } + "{};");
+    if (wrapper.empty())
+        writer.line("::{} {}{{}};", type_name, name);
+    else
+        writer.line("{}<::{}> {}{{}};", wrapper, type_name, name);
 }
 
 void write_sequence(const std::span<const xsd::ElementParticle> elements, const Names& names,
@@ -128,17 +128,17 @@ void write_attributes(const std::span<const xsd::AttributeUse> attributes, const
 }
 
 void write_complex_placeholder(const Names& names, const TypeRef id, const std::string_view reason, CodeWriter& writer) {
-    writer.line("// TODO: " + std::string{ reason });
-    writer.line("struct " + std::string{ names.type(id) } + " : ::soapp::builtin_types::Unimplemented {};");
+    writer.line("// TODO: {}", reason);
+    writer.line("struct {} : ::soapp::builtin_types::Unimplemented {{}};", names.type(id));
 }
 
 void write_complex_struct(const xsd::ComplexParsedType::ContentView& content,
                           const Names& names, const TypeRef id, CodeWriter& writer) {
-    auto declaration = "struct " + std::string{ names.type(id) };
     if (content.base)
-        declaration += " : ::" + names.qualified_type(*content.base);
+        writer.line("struct {} : ::{} {{", names.type(id), names.qualified_type(*content.base));
+    else
+        writer.line("struct {} {{", names.type(id));
 
-    writer.line(declaration + " {");
     {
         auto indentation = writer.indented();
         write_sequence(content.elements, names, id, writer);
@@ -180,13 +180,13 @@ void write_namespace_groups(const Declarations& declarations, const ScopeFor& sc
         }
 
         const auto relative_scope = scope.substr(generated_namespace.size() + 2);
-        writer.line("namespace " + std::string{ relative_scope } + " {");
+        writer.line("namespace {} {{", relative_scope);
         {
             auto indentation = writer.indented();
             while (it != last && scope_for(*it) == scope)
                 write(*it++);
         }
-        writer.line("} // namespace " + std::string{ relative_scope });
+        writer.line("}} // namespace {}", relative_scope);
     }
 }
 
@@ -232,12 +232,12 @@ void write_message(const wsdl::Message& message, const Names& names, CodeWriter&
 
     if (parts.size() <= 1) {
         const auto type = parts.empty() ? "void" : "::" + names.qualified_type(parts.front().get_type());
-        writer.line("using " + std::string{ names.message(name) } + " = " + type + ";");
+        writer.line("using {} = {};", names.message(name), type);
 
         return;
     }
 
-    writer.line("struct " + std::string{ names.message(name) } + " {");
+    writer.line("struct {} {{", names.message(name));
     {
         auto indentation = writer.indented();
         for (std::size_t i = 0; i < parts.size(); ++i)
@@ -259,10 +259,10 @@ void write_operation(const wsdl::PortType::Operation& operation, const xml::qnam
     if (has_request)
         parameter = "const ::" + names.qualified_message(input) + "& request";
 
-    writer.line(result + ' ' + std::string{ names.operation(owner, index) } + '(' + parameter + ") {");
+    writer.line("{} {}({}) {{", result, names.operation(owner, index), parameter);
     {
         auto indentation = writer.indented();
-        writer.line("return this->template invoke<" + result + ">(" + (has_request ? "request" : "") + ");");
+        writer.line("return this->template invoke<{}>({});", result, has_request ? "request" : "");
     }
     writer.line("}");
 }
@@ -273,7 +273,7 @@ void write_port_type(const wsdl::PortType& port_type, const wsdl::MessageTable& 
     const auto& operations = port_type.get_operations();
 
     writer.line("template<typename Transport>");
-    writer.line("class " + std::string{ names.port_type(name) } + " : public ::soapp::soap::endpoint<Transport> {");
+    writer.line("class {} : public ::soapp::soap::endpoint<Transport> {{", names.port_type(name));
     writer.line("public:");
     {
         auto indentation = writer.indented();
@@ -301,7 +301,7 @@ void write_header(const wsdl::CompilationContext& context, const Names& names, s
         return;
 
     writer.line();
-    writer.line("namespace " + std::string{ generated_namespace } + " {");
+    writer.line("namespace {} {{", generated_namespace);
     {
         auto indentation = writer.indented();
 
@@ -332,7 +332,7 @@ void write_header(const wsdl::CompilationContext& context, const Names& names, s
         );
     }
 
-    writer.line("} // namespace " + std::string{ generated_namespace });
+    writer.line("}} // namespace {}", generated_namespace);
 }
 
 } // namespace soapp::cpp

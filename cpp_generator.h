@@ -6,9 +6,12 @@
 
 #include "cpp_names.h"
 
+#include <fmt/format.h>
+
 #include <iosfwd>
 #include <ostream>
 #include <string_view>
+#include <utility>
 
 namespace soapp::wsdl {
 struct CompilationContext;
@@ -40,6 +43,12 @@ public:
             out_ << text;
         }
         out_ << '\n';
+    }
+
+    template<typename... Args>
+    requires (sizeof...(Args) > 0)
+    void line(fmt::format_string<Args...> format, Args&&... args) const {
+        line(fmt::format(format, std::forward<Args>(args)...));
     }
 
     [[nodiscard]] Indent indented() noexcept { return Indent{*this}; }
