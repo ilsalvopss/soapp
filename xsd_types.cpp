@@ -11,7 +11,6 @@
 #include <fmt/format.h>
 
 #include <cassert>
-#include <charconv>
 #include <iostream>
 #include <span>
 #include <utility>
@@ -141,7 +140,7 @@ std::vector<TypeRef> ComplexParsedType::dependencies(const wsdl::TypeTable& type
     if (!content.base || content.derivation == Derivation::extension) {
         for (const auto& element : content.elements) {
             if (element.occurs.max != 0)
-                dependencies.push_back(element.type);
+                dependencies.push_back(element.declaration.type());
         }
 
         for (const auto& attribute : content.attributes) {
@@ -180,7 +179,7 @@ const ComplexParsedType::Definition& ComplexParsedType::definition() const noexc
 
 ComplexParsedType::ContentView ComplexParsedType::content() const {
     if (const auto* content = std::get_if<DirectContent>(&definition_)) {
-        std::span<const Element> elements;
+        std::span<const ElementParticle> elements;
 
         if (content->sequence) // we support only sequences for now :)
             elements = std::span{ content->sequence->elements };
@@ -194,7 +193,7 @@ ComplexParsedType::ContentView ComplexParsedType::content() const {
 
     const auto& content = std::get<ComplexContent>(definition_);
 
-    std::span<const Element> elements;
+    std::span<const ElementParticle> elements;
 
     if (content.sequence) // we support only sequences for now :)
         elements = std::span{ content.sequence->elements };
@@ -447,37 +446,6 @@ ComplexParsedType ComplexParsedType::from_node(const node_view& complex_type, Sc
     return parse_direct_content(complex_type, context);
 }
 
-ComplexParsedType::Occurs ComplexParsedType::parse_occurs(const xml::node_view& element) {
-    Occurs occurs;
-
-    auto parse_non_negative = [](const xml::owned_string& value) {
-        std::size_t result = 0;
-        const auto text = value.view();
-        const auto [end, status] =
-            std::from_chars(text.data(), text.data() + text.size(), result);
-
-        if (status != std::errc{} || end != text.data() + text.size())
-            throw error{ fmt::format("Invalid non-negative value '{}'", text) };
-
-        return result;
-    };
-
-    if (const auto min = element.attribute("minOccurs"))
-        occurs.min = parse_non_negative(*min);
-
-    if (const auto max = element.attribute("maxOccurs")) {
-        if (max->view() == "unbounded")
-            occurs.max = std::nullopt;
-        else
-            occurs.max = parse_non_negative(*max);
-    }
-
-    if (occurs.max && occurs.min > *occurs.max)
-        throw error{ "xs:element minOccurs greater than maxOccurs" };
-
-    return occurs;
-}
-
 TypeRef declaration_type(const node_view& declaration, const bool allow_complex, wsdl::TypeTable& type_table) {
     const auto type_attr = declaration.attribute("type");
     const auto simple_type = declaration.child("simpleType", ns_uri);
@@ -518,36 +486,6 @@ TypeRef parse_declaration_type(const node_view& declaration, const bool allow_co
     return id;
 }
 
-ComplexParsedType::Element ComplexParsedType::parse_element(const node_view& element, SchemaContext& context) {
-    const auto name = element.attribute("name");
-    const auto ref = element.attribute("ref");
-
-    if (name.has_value() == ref.has_value())
-        throw error{ "xs:element must contain exactly one of @name or @ref" };
-
-    if (ref) {
-        if (element.attribute("type") ||
-            element.attribute("form") ||
-            element.child("simpleType", ns_uri) ||
-            element.child("complexType", ns_uri))
-            throw error{ "xs:element/@ref cannot have @type, @form, or an inline type" };
-
-        const auto referenced_name = element.resolve_qname(ref->view());
-
-        return Element {
-            .name = referenced_name,
-            .type = context.elements.resolve(referenced_name),
-            .occurs = parse_occurs(element)
-        };
-    }
-
-    return Element {
-        .name = element.local_element_name(name->view()),
-        .type = parse_declaration_type(element, true, context),
-        .occurs = parse_occurs(element)
-    };
-}
-
 std::vector<AttributeUse> ComplexParsedType::parse_attributes(const node_view& container, SchemaContext& context) {
     std::vector<AttributeUse> attributes;
     for (const auto attribute : container.children("attribute", ns_uri))
@@ -560,7 +498,7 @@ ComplexParsedType::Sequence ComplexParsedType::parse_sequence(const node_view& s
     Sequence result;
 
     for (const auto element : sequence.children("element", ns_uri))
-        result.elements.push_back(parse_element(element, context));
+        result.elements.push_back(ElementParticle::from_node(element, context));
 
     return result;
 }
@@ -694,15 +632,12 @@ void XSDSchema::bind_elements(SchemaContext& context) const {
     const node_view schema{ schema_, *this };
 
     for (const auto element : schema.children("element", ns_uri)) {
-        const auto name = element.attribute("name");
-        if (!name)
-            throw error{ "Missing required xs:element/@name on global element" };
-
-        const auto id = context.elements.find(declared_name(name->view()));
+        auto declaration = Element::from_global_node(element, context);
+        const auto id = context.elements.find(declaration.name());
         if (!id)
             throw error{ "Global xs:element was not declared" };
 
-        context.elements.define(*id, declaration_type(element, true, context.types));
+        context.elements.define(*id, std::move(declaration));
     }
 
     for (const auto attribute : schema.children("attribute", ns_uri)) {
@@ -755,8 +690,8 @@ void XSDSchema::define_types(SchemaContext& context) const {
         if (!name)
             throw error{ "Missing required xs:element/@name on global element" };
 
-        const auto id = context.elements.resolve(declared_name(name->view()));
-        define_inline_type(element, id, context);
+        const auto& declaration = context.elements.resolve(declared_name(name->view()));
+        define_inline_type(element, declaration.type(), context);
     }
 
     for (const auto attribute : schema.children("attribute", ns_uri)) {

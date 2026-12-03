@@ -6,6 +6,7 @@
 #define SOAPP_XSD_TYPES_H
 
 #include "attribute_table.h"
+#include "element_table.h"
 #include "type_ids.h"
 #include "xml.h"
 
@@ -37,8 +38,10 @@ public:
 };
 
 class XSDSchema;
-class ElementTable;
 
+// Shared state for declaration, binding, or definition passes over the schemas.
+// Provides access to the compilation's tables and tracks visited documents
+// across imports and includes. A fresh context is expected for each pass.
 struct SchemaContext {
     wsdl::TypeTable& types;
     ElementTable& elements;
@@ -130,19 +133,8 @@ public:
         restriction
     };
 
-    struct Occurs {
-        std::size_t min = 1;
-        std::optional<std::size_t> max = 1; // nullopt means unbounded
-    };
-
-    struct Element {
-        xml::qname name;
-        TypeRef type{};
-        Occurs occurs;
-    };
-
     struct Sequence {
-        std::vector<Element> elements;
+        std::vector<ElementParticle> elements;
     };
 
     struct DirectContent {
@@ -171,7 +163,7 @@ public:
     struct ContentView {
         std::optional<TypeRef> base;
         Derivation derivation = Derivation::none;
-        std::span<const Element> elements;
+        std::span<const ElementParticle> elements;
         std::span<const AttributeUse> attributes;
     };
 
@@ -191,10 +183,6 @@ public:
     [[nodiscard]] std::vector<TypeRef> dependencies(const wsdl::TypeTable& type_table) const;
 
 private:
-    static Occurs parse_occurs(const xml::node_view& element);
-
-    static Element parse_element(const node_view& element, SchemaContext& context);
-
     static std::vector<AttributeUse> parse_attributes(const node_view& container, SchemaContext& context);
 
     static Sequence parse_sequence(const node_view& sequence, SchemaContext& context);

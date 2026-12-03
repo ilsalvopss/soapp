@@ -137,7 +137,7 @@ void WSDL11::parse_messages(CompilationContext& context) const {
 
             if (element) {
                 const auto element_name = part.resolve_qname(element->view());
-                const auto resolved_type = context.elements.resolve(element_name);
+                const auto resolved_type = context.elements.resolve(element_name).type();
 
                 parts.emplace_back(
                     std::string{ part_name->view() },

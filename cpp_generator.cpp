@@ -97,18 +97,18 @@ void write_field(const TypeRef type, const std::string_view name, const std::str
     writer.line(type_name + ' ' + std::string{ name } + "{};");
 }
 
-void write_sequence(const std::span<const xsd::ComplexParsedType::Element> elements, const Names& names,
+void write_sequence(const std::span<const xsd::ElementParticle> elements, const Names& names,
                     const TypeRef owner, CodeWriter& writer) {
     for (std::size_t i = 0; i < elements.size(); ++i) {
-        const auto& element = elements[i];
+        const auto& [declaration, occurs] = elements[i];
 
-        if (element.occurs.max == 0)
+        if (occurs.max == 0)
             continue;
 
         const auto wrapper =
-            element.occurs.max != 1 ? "::std::vector" : element.occurs.min == 0 ? "::std::optional" : "";
+            occurs.max != 1 ? "::std::vector" : occurs.min == 0 ? "::std::optional" : "";
 
-        write_field(element.type, names.element(owner, i), wrapper, names, writer);
+        write_field(declaration.type(), names.element(owner, i), wrapper, names, writer);
     }
 }
 
